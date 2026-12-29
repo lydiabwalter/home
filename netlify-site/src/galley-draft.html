@@ -84,6 +84,7 @@ button,input,select{font:inherit;color:inherit}
 .pane-tag{position:absolute;top:8px;left:10px;font-family:var(--f-head);font-size:11px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:var(--ink-2);pointer-events:none}
 .zoom{position:absolute;right:8px;bottom:8px;display:flex;gap:4px}
 .zoom .btn{padding:5px 8px;font-family:var(--f-mono)}
+.zoom select.btn{appearance:auto;max-width:150px;font-size:13px}
 .zoom .btn[aria-pressed="true"]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
 .zoom{flex-wrap:wrap;justify-content:flex-end;left:8px}
 #hud{position:absolute;pointer-events:none;background:var(--ink);color:var(--paper);font-family:var(--f-mono);font-size:12px;padding:3px 7px;border-radius:4px;white-space:nowrap}
@@ -247,7 +248,13 @@ table.parts{width:100%;border-collapse:collapse;font-size:12px}
       <div class="pane" id="pane3d">
         <div class="pane-tag">3D · drag to orbit</div>
         <div class="msg3d" id="msg3d" hidden>The 3D view could not load. The plan still works.</div>
-        <div class="zoom"><button class="btn" id="z3Night" aria-pressed="false" title="See the room lit only by your light fixtures">Lights on</button><button class="btn" id="z3In" title="Stand in the middle of the room. Drag to look around, scroll to walk.">Inside view</button><button class="btn" id="z3Fit">Reset view</button></div>
+        <div class="zoom"><button class="btn" id="z3Night" aria-pressed="false" title="See the room lit only by your light fixtures">Lights on</button><button class="btn" id="z3In" title="Stand in the middle of the room. Drag to look around, scroll to walk.">Inside view</button><button class="btn" id="z3Fit">Reset view</button><select class="btn" id="z3View" aria-label="Choose a viewpoint" title="Look at the room from another angle">
+          <option value="">Views ▾</option>
+          <optgroup label="Whole room"><option value="overview">3D overview</option><option value="top">Top down</option></optgroup>
+          <optgroup label="Face a wall (as drawn on the plan)"><option value="w-top">Top wall</option><option value="w-right">Right wall</option><option value="w-bottom">Bottom wall</option><option value="w-left">Left wall</option></optgroup>
+          <optgroup label="From a corner"><option value="c-br">Bottom-right corner</option><option value="c-bl">Bottom-left corner</option><option value="c-tl">Top-left corner</option><option value="c-tr">Top-right corner</option></optgroup>
+          <optgroup label="Eye level"><option value="stand">Stand at a spot…</option><option value="sit">Sit at a spot…</option><option value="inside">Middle of the room</option></optgroup>
+        </select></div>
       </div>
     </section>
 
@@ -341,6 +348,7 @@ table.parts{width:100%;border-collapse:collapse;font-size:12px}
       <kbd>Ctrl+Z</kbd><span>Undo (Ctrl+Shift+Z redo)</span>
       <kbd>Ctrl+S</kbd><span>Save</span>
       <kbd>F</kbd><span>Full screen on or off</span>
+      <kbd>Views ▾</kbd><span>In 3D: jump to top-down, a wall or a corner, or stand or sit at a spot you tap on the plan. Drag to look around; scroll or pinch to walk.</span>
     </div>
     <div class="row"><button class="btn primary" id="helpClose">Close</button></div>
   </div>
@@ -1160,6 +1168,12 @@ function drawPlan(ctx,W,H,v,K,o={}){
     ctx.setLineDash([]);
     design.items.filter(isLightish).forEach(it=>drawItem(ctx,it,v,K,{selected:isSel(it)}));
   }
+  // where you're standing in the eye-level 3D view
+  if(!o.export && T.ready && T.inside && !pane3d.hidden){
+    const o3=T.orbit, ex=o3.tx*v.s+v.ox, ey=o3.tz*v.s+v.oy, a=Math.atan2(-Math.cos(o3.theta),-Math.sin(o3.theta)), rr=Math.max(28,60*v.s/3);
+    ctx.save(); ctx.fillStyle=alpha(K.select,0.22); ctx.strokeStyle=K.select; ctx.lineWidth=1.5; ctx.beginPath(); ctx.moveTo(ex,ey); ctx.arc(ex,ey,rr,a-0.62,a+0.62); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(ex,ey,6,0,Math.PI*2); ctx.fillStyle=K.select; ctx.fill(); ctx.strokeStyle=K.paper; ctx.lineWidth=2; ctx.stroke(); ctx.restore();
+  }
   // wall length dimensions (inside face)
   const cen=roomCentroid();
   for(const w of design.walls){
@@ -1273,6 +1287,7 @@ plan.addEventListener('pointerdown',e=>{
   if(pointers.size>2) return;
   const p=toWorldPt(e); keys.shift=e.shiftKey; keys.alt=e.altKey;
   if(e.button===1 || e.button===2 || keys.space){ drag={type:'pan',sx:e.clientX,sy:e.clientY,ox:view.ox,oy:view.oy}; return; }
+  if(tool==='eye'){ standAt(p.x,p.y,eyeHeight); setTool('select'); return; }
   if(tool==='place'){
     if(ghost){ const it=Object.assign({},ghost,{id:uid('i')}); if(CAT[it.key].isSwitch) it.label=nextSwitchLabel(); design.items.push(it); placeRot=it.rot; sel={kind:'item',id:it.id}; commit(); if(!e.shiftKey) setTool('select'); }
     return;
@@ -1404,6 +1419,7 @@ function loadDesign(d,{fit=true,cloudId=null,cloudAt=0,file=null}={}){ design=sa
 
 /* ---------- tools ---------- */
 const HINTS={
+  eye:'Tap the plan where you want to be. You’ll face the middle of the room; then drag the 3D view to look around. Esc cancels.',
   select:'Drag to move · R rotates · Del deletes · drag empty space to pan · click again to pick the cabinet underneath',
   wall:'Click to start, click for each corner · type a length like 10\'6 then Enter · Shift for any angle · Esc or double-click to finish',
   door:'Click a wall to add a 36″ door. It swings to the side you click on.',
@@ -2143,8 +2159,8 @@ function build3D(){
   const sc=T.dl.shadow.camera; sc.left=-R;sc.right=R;sc.top=R;sc.bottom=-R;sc.near=1;sc.far=R*4; sc.updateProjectionMatrix();
   T.scene.background=new THREE.Color(T.night?'#0C1012':(C['panel-2']||'#E7ECE7'));
 }
-function fit3D(){ if(!T.ready) return; const b=bounds(), R=Math.max(b.x1-b.x0,b.y1-b.y0,120); Object.assign(T.orbit,{tx:(b.x0+b.x1)/2,ty:30,tz:(b.y0+b.y1)/2,r:R*2.25,theta:0.62,phi:0.88}); T.inside=false; $('#z3In').setAttribute('aria-pressed','false'); mark3D(false); }
-function inside3D(){ if(!T.ready) return; if(pane3d.hidden) setMode('split'); const b=innerBounds()||bounds(); Object.assign(T.orbit,{tx:(b.x0+b.x1)/2,ty:62,tz:b.y1-Math.min(10,(b.y1-b.y0)/6),r:1,phi:1.7,theta:0}); T.inside=true; $('#z3In').setAttribute('aria-pressed','true'); mark3D(false); }
+function fit3D(){ if(!T.ready) return; cancelAnimationFrame(viewAnim); requestPlan(); const b=bounds(), R=Math.max(b.x1-b.x0,b.y1-b.y0,120); Object.assign(T.orbit,{tx:(b.x0+b.x1)/2,ty:30,tz:(b.y0+b.y1)/2,r:R*2.25,theta:0.62,phi:0.88}); T.inside=false; $('#z3In').setAttribute('aria-pressed','false'); mark3D(false); }
+function inside3D(){ if(!T.ready) return; cancelAnimationFrame(viewAnim); requestPlan(); if(pane3d.hidden) setMode('split'); const b=innerBounds()||bounds(); Object.assign(T.orbit,{tx:(b.x0+b.x1)/2,ty:62,tz:b.y1-Math.min(10,(b.y1-b.y0)/6),r:1,phi:1.7,theta:0}); T.inside=true; $('#z3In').setAttribute('aria-pressed','true'); mark3D(false); }
 function render3D(){
   if(!T.ready) return; const W=pane3d.clientWidth, H=pane3d.clientHeight; if(!W||!H) return;
   const sz=T.r.getSize(new THREE.Vector2()); if(sz.x!==W||sz.y!==H){ T.r.setSize(W,H,false); T.r.domElement.style.width='100%'; T.r.domElement.style.height='100%'; }
@@ -2160,9 +2176,10 @@ function bindOrbit(el){
   el.addEventListener('pointerdown',e=>{ el.setPointerCapture(e.pointerId); pts.set(e.pointerId,{x:e.clientX,y:e.clientY}); last={x:e.clientX,y:e.clientY,pan:e.shiftKey||e.button===2}; start={x:e.clientX,y:e.clientY}; if(pts.size===2){ const [a,b]=[...pts.values()]; pz={d:Math.hypot(a.x-b.x,a.y-b.y),mx:(a.x+b.x)/2,my:(a.y+b.y)/2}; } });
   el.addEventListener('pointermove',e=>{
     if(!pts.has(e.pointerId)) return; pts.set(e.pointerId,{x:e.clientX,y:e.clientY}); const o=T.orbit;
-    if(pts.size===2&&pz){ const [a,b]=[...pts.values()], d=Math.hypot(a.x-b.x,a.y-b.y), mx=(a.x+b.x)/2, my=(a.y+b.y)/2; o.r=clamp(o.r*pz.d/d,40,8000); panBy(mx-pz.mx,my-pz.my); pz={d,mx,my}; mark3D(false); return; }
+    if(pts.size===2&&pz){ const [a,b]=[...pts.values()], d=Math.hypot(a.x-b.x,a.y-b.y), mx=(a.x+b.x)/2, my=(a.y+b.y)/2; if(T.inside){ const st=(d-pz.d)*0.6; o.tx-=Math.sin(o.theta)*st; o.tz-=Math.cos(o.theta)*st; const ib=innerBounds(); if(ib){ o.tx=clamp(o.tx,ib.x0+8,ib.x1-8); o.tz=clamp(o.tz,ib.y0+8,ib.y1-8); } pz={d,mx,my}; mark3D(false); requestPlan(); return; }
+      o.r=clamp(o.r*pz.d/d,40,8000); panBy(mx-pz.mx,my-pz.my); pz={d,mx,my}; mark3D(false); return; }
     const dx=e.clientX-last.x, dy=e.clientY-last.y; last.x=e.clientX; last.y=e.clientY;
-    if(last.pan) panBy(dx,dy); else if(T.inside){ o.theta+=dx*0.005; o.phi=clamp(o.phi+dy*0.005,0.25,2.9); } else { o.theta-=dx*0.008; o.phi=clamp(o.phi-dy*0.006,0.12,1.52); }
+    if(last.pan) panBy(dx,dy); else if(T.inside){ o.theta+=dx*0.005; o.phi=clamp(o.phi+dy*0.005,0.25,2.9); requestPlan(); } else { o.theta-=dx*0.008; o.phi=clamp(o.phi-dy*0.006,0.12,1.52); }
     mark3D(false);
   });
   const up=e=>{
@@ -2171,7 +2188,7 @@ function bindOrbit(el){
   };
   el.addEventListener('pointerup',up); el.addEventListener('pointercancel',up);
   el.addEventListener('contextmenu',e=>e.preventDefault());
-  el.addEventListener('wheel',e=>{ e.preventDefault(); if(T.inside){ const st=-e.deltaY*0.12, o=T.orbit; o.tx-=Math.sin(o.theta)*st; o.tz-=Math.cos(o.theta)*st; const ib=innerBounds(); if(ib){ o.tx=clamp(o.tx,ib.x0+8,ib.x1-8); o.tz=clamp(o.tz,ib.y0+8,ib.y1-8); } mark3D(false); return; } T.orbit.r=clamp(T.orbit.r*Math.exp(e.deltaY*0.0012),40,8000); mark3D(false); },{passive:false});
+  el.addEventListener('wheel',e=>{ e.preventDefault(); if(T.inside){ const st=-e.deltaY*0.12, o=T.orbit; o.tx-=Math.sin(o.theta)*st; o.tz-=Math.cos(o.theta)*st; const ib=innerBounds(); if(ib){ o.tx=clamp(o.tx,ib.x0+8,ib.x1-8); o.tz=clamp(o.tz,ib.y0+8,ib.y1-8); } mark3D(false); requestPlan(); return; } T.orbit.r=clamp(T.orbit.r*Math.exp(e.deltaY*0.0012),40,8000); mark3D(false); },{passive:false});
 }
 function panBy(dx,dy){ const o=T.orbit, k=Math.max(o.r,T.inside?250:0)*0.0018; const rx=Math.cos(o.theta), rz=-Math.sin(o.theta); o.tx-=dx*k*rx; o.tz-=dx*k*rz; const fx=Math.sin(o.theta), fz=Math.cos(o.theta); o.tx-=dy*k*fx; o.tz-=dy*k*fz; }
 function pick3D(e){
@@ -2180,6 +2197,35 @@ function pick3D(e){
   const hits=rc.intersectObjects(T.root.children,true).filter(h=>h.object.isMesh && !(h.object.material.transparent&&h.object.material.opacity<0.5));
   for(const h of hits){ let o=h.object; while(o&&!o.userData.id) o=o.parent; if(o){ sel={kind:'item',id:o.userData.id}; setTab('props'); return; } }
 }
+let viewAnim=0, eyeHeight=62;
+function flyTo(t,inside){
+  cancelAnimationFrame(viewAnim); const o=T.orbit, from=Object.assign({},o);
+  T.inside=inside; $('#z3In').setAttribute('aria-pressed',String(inside));
+  const dth=((t.theta-from.theta)%(2*Math.PI)+3*Math.PI)%(2*Math.PI)-Math.PI;
+  const calm=window.matchMedia('(prefers-reduced-motion: reduce)').matches, t0=performance.now(), dur=(calm||inside)?0:480;
+  const step=now=>{ const k=dur?Math.min(1,(now-t0)/dur):1, ease=k<0.5?2*k*k:1-((2-2*k)**2)/2;
+    for(const f of ['tx','ty','tz','r','phi']) o[f]=from[f]+(t[f]-from[f])*ease; o.theta=from.theta+dth*ease; mark3D(false); requestPlan();
+    if(k<1) viewAnim=requestAnimationFrame(step); };
+  viewAnim=requestAnimationFrame(step);
+}
+function standAt(x,y,h){
+  if(!T.ready) return; if(pane3d.hidden) setMode('split');
+  const ib=innerBounds()||bounds(); x=clamp(x,ib.x0+8,ib.x1-8); y=clamp(y,ib.y0+8,ib.y1-8);
+  const c=roomCentroid(), dx=c.x-x, dy=c.y-y, theta=Math.hypot(dx,dy)<12?0:Math.atan2(-dx,-dy);
+  flyTo({tx:x,ty:h,tz:y,r:1,phi:1.5,theta},true);
+  toast((h<50?'Seated':'Standing')+' view. Drag to look around; '+(matchMedia('(pointer:coarse)').matches?'pinch':'scroll')+' to walk forward or back.');
+}
+function viewPreset(k){
+  if(!T.ready) return;
+  if(k==='stand'||k==='sit'){ eyeHeight=k==='sit'?46:62; if(mode==='3d') setMode('split'); setTool('eye'); toast('Tap the plan where you want to '+(k==='sit'?'sit':'stand')+'.'); return; }
+  if(pane3d.hidden) setMode('split');
+  if(k==='inside'){ inside3D(); return; }
+  const b=bounds(), R=Math.max(b.x1-b.x0,b.y1-b.y0,120), base={tx:(b.x0+b.x1)/2,ty:30,tz:(b.y0+b.y1)/2};
+  const Q=Math.PI/4, P={overview:[0.62,0.88,2.25],top:[0,0.12,2.3],'w-top':[0,1.22,2.05],'w-bottom':[Math.PI,1.22,2.05],'w-left':[Math.PI/2,1.22,2.05],'w-right':[-Math.PI/2,1.22,2.05],
+    'c-br':[Q,0.95,2.2],'c-bl':[-Q,0.95,2.2],'c-tl':[-3*Q,0.95,2.2],'c-tr':[3*Q,0.95,2.2]}[k];
+  if(!P) return; flyTo(Object.assign(base,{theta:P[0],phi:P[1],r:R*P[2]}),false);
+}
+$('#z3View').addEventListener('change',e=>{ const k=e.target.value; e.target.value=''; e.target.blur(); viewPreset(k); });
 $('#z3Fit').onclick=fit3D;
 $('#z3In').onclick=()=>{ if(T.inside) fit3D(); else inside3D(); };
 $('#z3Night').onclick=()=>{ T.night=!T.night; const b=$('#z3Night'); b.setAttribute('aria-pressed',String(T.night)); b.textContent=T.night?'Lights off':'Lights on'; mark3D(true); };
