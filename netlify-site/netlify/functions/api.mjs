@@ -22,6 +22,13 @@ const SCRYPT = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 
 const users = () => getStore({ name: "galley-users", consistency: "strong" });
 const designs = () => getStore({ name: "galley-designs", consistency: "strong" });
+// share links: "t/<token>" -> {u, id}; "by/<user>/<id>" -> token
+const shares = () => getStore({ name: "galley-shares", consistency: "strong" });
+const TOKEN_RE = /^[A-Za-z0-9_-]{20,64}$/;
+async function dropShare(u, id) {
+  const st = shares(), tok = await st.get(`by/${u}/${id}`);
+  if (tok) { await st.delete("t/" + tok); await st.delete(`by/${u}/${id}`); }
+}
 
 const json = (status, body, headers = {}) =>
   new Response(JSON.stringify(body), {
@@ -148,6 +155,17 @@ export default async (req) => {
       return json(200, { username: rec.display || rec.username }, { "set-cookie": sessionCookie(url, rec) });
     }
 
+    // a shared design: read-only, no sign-in needed
+    const sh = path.match(/^\/shared\/([^/]+)$/);
+    if (sh && method === "GET") {
+      const tok = decodeURIComponent(sh[1]);
+      if (!TOKEN_RE.test(tok)) return fail(404, "not_found", "This share link isn’t valid.");
+      const ref = await shares().get("t/" + tok, { type: "json" });
+      const r = ref && await designs().getWithMetadata(ref.u + "/" + ref.id, { type: "text" });
+      if (!r) return fail(404, "not_found", "This link has been turned off, or the design was deleted.");
+      return json(200, { name: r.metadata?.name || "Untitled", updated: r.metadata?.updated || 0, json: r.data });
+    }
+
     if (path === "/logout" && method === "POST")
       return json(200, { ok: true }, { "set-cookie": clearCookie(url) });
 
@@ -172,10 +190,25 @@ export default async (req) => {
       const store = designs();
       const { blobs } = await store.list({ prefix });
       const rows = await Promise.all(blobs.map(async (bl) => {
-        const m = await store.getMetadata(bl.key);
-        return m ? { id: bl.key.slice(prefix.length), name: m.metadata?.name || "Untitled", updated: m.metadata?.updated || 0 } : null;
+        const id = bl.key.slice(prefix.length), [m, tok] = await Promise.all([store.getMetadata(bl.key), shares().get(`by/${me.username}/${id}`)]);
+        return m ? { id, name: m.metadata?.name || "Untitled", updated: m.metadata?.updated || 0, shared: !!tok } : null;
       }));
       return json(200, { designs: rows.filter(Boolean).sort((a, b) => b.updated - a.updated) });
+    }
+
+    const ds = path.match(/^\/designs\/([^/]+)\/share$/);
+    if (ds) {
+      const id = decodeURIComponent(ds[1]);
+      if (!ID_RE.test(id)) return fail(400, "bad_id", "Bad design id.");
+      const st = shares(), byKey = `by/${me.username}/${id}`;
+      if (method === "GET") return json(200, { token: (await st.get(byKey)) || null });
+      if (method === "POST") {
+        if (!(await designs().getMetadata(prefix + id))) return fail(404, "not_found", "Save the design first, then share it.");
+        let tok = await st.get(byKey);
+        if (!tok) { tok = crypto.randomBytes(18).toString("base64url"); await st.setJSON("t/" + tok, { u: me.username, id }); await st.set(byKey, tok); }
+        return json(200, { token: tok });
+      }
+      if (method === "DELETE") { await dropShare(me.username, id); return json(200, { ok: true }); }
     }
 
     const dm = path.match(/^\/designs\/([^/]+)$/);
@@ -202,7 +235,7 @@ export default async (req) => {
         await store.set(key, b.json, { metadata: { name, updated } });
         return json(200, { ok: true, updated });
       }
-      if (method === "DELETE") { await store.delete(key); return json(200, { ok: true }); }
+      if (method === "DELETE") { await dropShare(me.username, id); await store.delete(key); return json(200, { ok: true }); }
     }
     return fail(404, "not_found", "Not found.");
   } catch (e) {

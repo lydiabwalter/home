@@ -12,7 +12,7 @@ window.GALLEY_NETLIFY = true;
 (function () {
   var u = null, g = null;
   try { u = localStorage.getItem("gd-user"); g = localStorage.getItem("gd-guest"); } catch (e) {}
-  if (!u && g !== "1") location.replace("/login.html");
+  if (!u && g !== "1" && !/[?&]view=/.test(location.search)) location.replace("/login.html");
 })();
 </script>
 </head>

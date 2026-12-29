@@ -9,7 +9,7 @@ window.GALLEY_NETLIFY = true;
 (function () {
   var u = null, g = null;
   try { u = localStorage.getItem("gd-user"); g = localStorage.getItem("gd-guest"); } catch (e) {}
-  if (!u && g !== "1") location.replace("/login.html");
+  if (!u && g !== "1" && !/[?&]view=/.test(location.search)) location.replace("/login.html");
 })();
 </script>
 </head>
@@ -161,6 +161,15 @@ table.parts{width:100%;border-collapse:collapse;font-size:12px}
 .swrow{display:flex;flex-wrap:wrap;gap:5px}
 .swrow .sw{width:22px;height:22px;border-radius:50%;border:1px solid var(--rule);padding:0;cursor:pointer}
 .swrow .sw[aria-pressed="true"]{outline:2px solid var(--accent);outline-offset:2px}
+#viewBar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;background:var(--accent-soft);border:1px solid var(--rule);border-radius:8px;padding:7px 10px;font-size:13px}
+#viewBar[hidden]{display:none}
+#viewBar .vb{display:flex;gap:6px;flex-wrap:wrap}
+#viewBar a.btn{text-decoration:none;color:inherit}
+.app.viewonly{grid-template-rows:auto auto minmax(0,1fr) auto}
+.viewonly .main{grid-template-columns:minmax(0,1fr) 312px}
+.viewonly .top .sep,.viewonly .status label,.viewonly .side.left,.viewonly #bNew,.viewonly #bOpen,.viewonly #bSave,.viewonly #cloudStat,.viewonly #bUndo,.viewonly #bRedo,.viewonly #bShare,.viewonly #bAcct{display:none!important}
+@media (max-width:900px){ .viewonly .main{grid-template-columns:minmax(0,1fr)} }
+.drow .shared{font-size:11px;color:var(--accent);font-weight:600}
 #cloudStat{font-size:11.5px;color:var(--ink-2);white-space:nowrap;align-self:center;margin-left:2px;max-width:190px;overflow:hidden;text-overflow:ellipsis}
 .dlg h3.dh{font-family:var(--f-head);font-size:14px;font-weight:600;margin:14px 0 6px}
 .dlg .note{font-size:12px;color:var(--ink-2);margin:0 0 8px}
@@ -191,6 +200,7 @@ table.parts{width:100%;border-collapse:collapse;font-size:12px}
 </style>
 
 <div class="app">
+  <div id="viewBar" hidden><span><b>Viewing a shared design.</b> You can look around, but not change it.</span><span class="vb"><button class="btn" id="vCopyMine" hidden>Copy to My designs</button><button class="btn" id="vCopyFile">Save a copy</button><a class="btn" href="/" id="vOwn">Make your own</a></span></div>
   <header class="top">
     <div class="brand">
       <svg viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2.5" y="9" width="21" height="14" rx="1"/><path d="M2.5 13h21M13 13v10M6 3.5h14v3H6z"/><circle cx="10" cy="17.5" r=".9" fill="currentColor"/><circle cx="16" cy="17.5" r=".9" fill="currentColor"/></svg>
@@ -203,6 +213,7 @@ table.parts{width:100%;border-collapse:collapse;font-size:12px}
       <button class="btn" id="bOpen" title="Open a saved design">Open</button>
       <button class="btn primary" id="bSave" title="Save design (Ctrl+S)">Save</button>
       <span id="cloudStat" class="hide-sm" hidden></span>
+      <button class="btn" id="bShare" hidden title="Get a link anyone can open to view this design">Share</button>
       <button class="btn" id="bAcct" hidden title="Your account"></button>
       <input type="file" id="fileIn" accept=".json,application/json" hidden>
     </div>
@@ -328,6 +339,21 @@ table.parts{width:100%;border-collapse:collapse;font-size:12px}
       <button type="button" class="btn" id="dToCloud" hidden>Save to My designs</button>
     </div>
     <div class="row"><button type="button" class="btn" id="dClose">Close</button></div>
+  </div>
+</div>
+
+<div class="modal" id="shareDlg" hidden>
+  <div class="dlg">
+    <h2>Share a view-only link</h2>
+    <p id="shSub"></p>
+    <div id="shOn" hidden>
+      <div class="field"><label for="shLink">Link</label><input id="shLink" readonly></div>
+      <div class="row left"><button type="button" class="btn primary" id="shCopy">Copy link</button><button type="button" class="btn" id="shStop">Stop sharing</button></div>
+      <p class="note" style="margin-top:10px">Anyone with this link can see the plan, the 3D view, the checks and the parts list without signing in. They can’t change anything. The link always shows your latest saved version. Stop sharing turns this link off for good; sharing again makes a new link.</p>
+    </div>
+    <div id="shOff" hidden><div class="row left"><button type="button" class="btn primary" id="shMake">Create link</button></div><p class="note" style="margin-top:10px">Only people you send the link to can find it. You can turn it off at any time.</p></div>
+    <p class="note" id="shErr" style="color:var(--bad)" hidden></p>
+    <div class="row"><button type="button" class="btn" id="shClose">Close</button></div>
   </div>
 </div>
 
@@ -1302,7 +1328,7 @@ plan.addEventListener('pointerdown',e=>{
   if(pointers.size===2){ if(drag && drag.type==='item' && drag.moved) commit(); drag=null; measureDraft=null; const [a,b]=[...pointers.values()]; pinch={d:Math.hypot(a.x-b.x,a.y-b.y),mx:(a.x+b.x)/2,my:(a.y+b.y)/2}; return; }
   if(pointers.size>2) return;
   const p=toWorldPt(e); keys.shift=e.shiftKey; keys.alt=e.altKey;
-  if(e.button===1 || e.button===2 || keys.space){ drag={type:'pan',sx:e.clientX,sy:e.clientY,ox:view.ox,oy:view.oy}; return; }
+  if(e.button===1 || e.button===2 || keys.space || (VIEW_ONLY&&tool!=='eye')){ drag={type:'pan',sx:e.clientX,sy:e.clientY,ox:view.ox,oy:view.oy}; return; }
   if(tool==='eye'){ standAt(p.x,p.y,eyeHeight); setTool('select'); return; }
   if(tool==='place'){
     if(ghost){ const it=Object.assign({},ghost,{id:uid('i')}); if(CAT[it.key].isSwitch) it.label=nextSwitchLabel(); design.items.push(it); placeRot=it.rot; sel={kind:'item',id:it.id}; commit(); if(!e.shiftKey) setTool('select'); }
@@ -1428,7 +1454,7 @@ let saveTimer=0;
 function onChange(){
   checks=runChecks(); requestPlan(); mark3D(true); refreshUI();
   $('#bUndo').disabled=!undoStack.length; $('#bRedo').disabled=!redoStack.length;
-  clearTimeout(saveTimer); saveTimer=setTimeout(()=>{ try{ localStorage.setItem(DRAFT_KEY,lastSnap); }catch(e){} },400);
+  if(!VIEW_ONLY){ clearTimeout(saveTimer); saveTimer=setTimeout(()=>{ try{ localStorage.setItem(DRAFT_KEY,lastSnap); }catch(e){} },400); }
   cloudStatus(); cloudSchedule();
 }
 function loadDesign(d,{fit=true,cloudId=null,cloudAt=0,file=null}={}){ design=sanitize(d); sel=null; undoStack=[]; redoStack=[]; lastSnap=snapshot(); cloudBind(cloudId,cloudAt,cloudId?lastSnap:''); fileBind(file); $('#designName').value=design.name; onChange(); if(fit){ fitView(); fit3D(); } }
@@ -1452,7 +1478,7 @@ function setTool(t,key){
   tool=t; placingKey = t==='place'?key:null; ghost=null; ghostOpening=null; ghostCeil=null;
   document.querySelectorAll('.tool').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.tool===t)));
   document.querySelectorAll('.card').forEach(b=>b.setAttribute('aria-pressed',String(t==='place'&&b.dataset.key===key)));
-  $('#hint').textContent=HINTS[t]; plan.style.cursor = t==='select'?'default':'crosshair';
+  $('#hint').textContent=(VIEW_ONLY&&t==='select')?'Drag to pan the plan; scroll or pinch to zoom. In 3D, drag to orbit or pick a view from Views.':HINTS[t]; plan.style.cursor = t==='select'?'default':'crosshair';
   updateHud(); requestPlan();
 }
 document.querySelectorAll('.tool').forEach(b=>b.addEventListener('click',()=>setTool(b.dataset.tool)));
@@ -1633,6 +1659,7 @@ function renderProps(){
     tmp.querySelectorAll('[data-sync]').forEach(n=>{ const live=el.querySelector(`[data-sync="${n.dataset.sync}"]`); if(live) live.innerHTML=n.innerHTML; });
     const t=tmp.querySelector('.title'), lt=el.querySelector('.title'); if(t&&lt) lt.textContent=t.textContent;
   } else { el.innerHTML=html; lastPropsKey=key; }
+  if(VIEW_ONLY) el.querySelectorAll('input,select,button,textarea').forEach(x=>x.disabled=true);
 }
 function moveLinkedEnd(w,e,nx,ny){ const ox=e===1?w.x1:w.x2, oy=e===1?w.y1:w.y2; for(const [ow,oe] of [[w,e],...endpointsAt(ox,oy,w)]){ if(oe===1){ow.x1=nx;ow.y1=ny;} else {ow.x2=nx;ow.y2=ny;} } }
 $('#props').addEventListener('change',e=>{
@@ -1798,6 +1825,7 @@ function renderParts(){
     </tbody><tfoot><tr><td colspan="3">Estimated total</td><td class="n">${money.format(total)}</td></tr></tfoot></table></div>
     <div class="sec"><p class="note">Prices are starting estimates; type your quotes into Unit $. Countertops, backsplash and shiplap are priced per square foot, trim per linear foot. Excludes installation, plumbing and electrical.</p><button class="btn" id="bCsv2">Download CSV</button></div>`
     : `<div class="sec"><p class="note">No cabinets yet. Add some from the library and they will be counted here.</p></div>`;
+  if(VIEW_ONLY) $('#parts').querySelectorAll('input').forEach(x=>x.disabled=true);
 }
 $('#parts').addEventListener('change',e=>{
   const g=e.target.dataset.g; if(!g) return; const p=parseFloat(String(e.target.value).replace(/[$,\s]/g,'')); if(!isFinite(p)||p<0){ toast('Enter a price in dollars.'); renderParts(); return; }
@@ -2261,6 +2289,7 @@ let downloadsApi=null, inArtifact=false;
 const NET=!!window.GALLEY_NETLIFY;
 let NUSER=null; try{ NUSER=NET?localStorage.getItem('gd-user'):null; }catch(e){}
 const KEYSFX=NET?':'+String(NUSER||'guest').toLowerCase():'';
+const VIEW_TOKEN=NET?(new URLSearchParams(location.search).get('view')||''):'', VIEW_ONLY=/^[A-Za-z0-9_-]{20,64}$/.test(VIEW_TOKEN);
 const DRAFT_KEY='galley-draft-v1'+KEYSFX, CLOUD_META='galley-cloud-v1'+KEYSFX, FILE_META='galley-file-v1'+KEYSFX;
 (async()=>{ try{ if(window.claude && typeof window.claude.use==='function'){ inArtifact=true; downloadsApi=await window.claude.use('downloads'); } }catch(e){} })();
 const slug=s=>(String(s||'kitchen').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'kitchen');
@@ -2284,6 +2313,7 @@ function idb(){ return new Promise((res,rej)=>{ const r=indexedDB.open('galley-d
 async function idbSet(k,v){ try{ const db=await idb(); await new Promise((res,rej)=>{ const t=db.transaction('kv','readwrite'); if(v===undefined) t.objectStore('kv').delete(k); else t.objectStore('kv').put(v,k); t.oncomplete=res; t.onerror=()=>rej(t.error); }); }catch(e){} }
 async function idbGet(k){ try{ const db=await idb(); return await new Promise((res,rej)=>{ const q=db.transaction('kv').objectStore('kv').get(k); q.onsuccess=()=>res(q.result); q.onerror=()=>rej(q.error); }); }catch(e){ return undefined; } }
 function fileMetaSave(){
+  if(VIEW_ONLY) return;
   try{ if(fileLink) localStorage.setItem(FILE_META,JSON.stringify({name:fileLink.name,saved:hashStr(fileLink.saved||''),hasHandle:!!fileLink.handle})); else localStorage.removeItem(FILE_META); }catch(e){}
   if(!FS_OK) return;
   if(fileLink&&fileLink.handle){ handleStored=true; idbSet('handle'+KEYSFX,fileLink.handle); }
@@ -2301,7 +2331,7 @@ function restoreFileLink(m){
 window.addEventListener('beforeunload',e=>{ if(fileLink&&fileLink.handle&&fileLink.saved!==lastSnap){ e.preventDefault(); e.returnValue=''; } });
 
 const cloud={db:null,col:null,id:null,at:0,synced:'',busy:false,timer:0};
-function cloudMetaSave(){ try{ localStorage.setItem(CLOUD_META,JSON.stringify({id:cloud.id,at:cloud.at})); }catch(e){} }
+function cloudMetaSave(){ if(VIEW_ONLY) return; try{ localStorage.setItem(CLOUD_META,JSON.stringify({id:cloud.id,at:cloud.at})); }catch(e){} }
 function cloudBind(id,at,synced){ cloud.id=id; cloud.at=at||0; cloud.synced=synced||''; clearTimeout(cloud.timer); cloudMetaSave(); cloudStatus(); }
 function cloudStatus(msg,bad){
   const el=$('#cloudStat'); if(!el) return;
@@ -2447,7 +2477,10 @@ async function loadCloudList(){
       try{ await cloud.col.doc(dsnap.id).delete(); if(dsnap.id===cloud.id){ cloudBind(null,0,''); } row.remove(); toast('Deleted '+(d.name||'design')+'.'); if(!list.children.length) loadCloudList(); }
       catch(e){ toast('Couldn’t delete that design.'); }
     };
-    row.append(nm,op,del); list.appendChild(row);
+    if(NET){ if(d.shared){ const bdg=document.createElement('span'); bdg.className='shared'; bdg.textContent=' · Shared'; sm.appendChild(bdg); }
+      const shb=document.createElement('button'); shb.className='btn'; shb.textContent='Share'; shb.onclick=()=>{ designsDlg.hidden=true; openShare(dsnap.id,String(d.name||'Untitled')); }; row.append(nm,op,shb,del); }
+    else row.append(nm,op,del);
+    list.appendChild(row);
   }
 }
 $('#bSave').onclick=saveDesign;
@@ -2469,7 +2502,7 @@ function netlifyCol(){
   const enc=encodeURIComponent;
   const col={
     orderBy(){ return col; }, limit(){ return col; },
-    async get(){ const j=await api('GET','/designs'); const docs=(j.designs||[]).map(d=>({id:d.id,exists:true,data:()=>({name:d.name,updated:d.updated})})); return {docs,empty:!docs.length,size:docs.length}; },
+    async get(){ const j=await api('GET','/designs'); const docs=(j.designs||[]).map(d=>({id:d.id,exists:true,data:()=>({name:d.name,updated:d.updated,shared:d.shared})})); return {docs,empty:!docs.length,size:docs.length}; },
     doc(id){ return {
       id,
       async get(){ try{ const j=await api('GET','/designs/'+enc(id)); return {id,exists:true,data:()=>j}; }catch(e){ if(e.status===404) return {id,exists:false,data:()=>undefined}; throw e; } },
@@ -2479,12 +2512,41 @@ function netlifyCol(){
   };
   return col;
 }
+const shareDlg=$('#shareDlg'); let shareFor=null;
+const shareURL=tok=>location.origin+'/?view='+encodeURIComponent(tok);
+function shareShow(tok){ $('#shOn').hidden=!tok; $('#shOff').hidden=!!tok; if(tok) $('#shLink').value=shareURL(tok); }
+async function openShare(id,name){
+  shareFor={id,name}; $('#shErr').hidden=true; $('#shSub').textContent='“'+name+'”'; $('#shOn').hidden=$('#shOff').hidden=true; shareDlg.hidden=false;
+  try{ const j=await api('GET','/designs/'+encodeURIComponent(id)+'/share'); shareShow(j.token); }catch(e){ $('#shErr').textContent=e.message; $('#shErr').hidden=false; }
+}
+$('#shMake').onclick=async()=>{ const b=$('#shMake'); b.disabled=true; try{ const j=await api('POST','/designs/'+encodeURIComponent(shareFor.id)+'/share',{}); shareShow(j.token); }catch(e){ $('#shErr').textContent=e.message; $('#shErr').hidden=false; } b.disabled=false; };
+$('#shStop').onclick=async()=>{ try{ await api('DELETE','/designs/'+encodeURIComponent(shareFor.id)+'/share'); shareShow(null); toast('Link turned off. Anyone who had it can’t open it now.'); }catch(e){ $('#shErr').textContent=e.message; $('#shErr').hidden=false; } };
+$('#shCopy').onclick=async()=>{ const v=$('#shLink').value; try{ await navigator.clipboard.writeText(v); toast('Link copied. Paste it into a text or email.'); }catch(e){ const i=$('#shLink'); i.focus(); i.select(); toast('Press Ctrl+C (or ⌘C) to copy the selected link.'); } };
+$('#shClose').onclick=()=>shareDlg.hidden=true;
+shareDlg.addEventListener('pointerdown',e=>{ if(e.target===shareDlg) shareDlg.hidden=true; });
+$('#bShare').onclick=async()=>{
+  if(!cloud.col){ toast('Sign in to share designs.'); return; }
+  if(!cloud.id){ if(!(await saveToCloud())) return; }
+  else await cloudWrite();
+  openShare(cloud.id,design.name);
+};
+async function viewInit(){
+  document.querySelector('.app').classList.add('viewonly'); $('#viewBar').hidden=false; $('#designName').readOnly=true;
+  $('#vCopyMine').hidden=!NUSER;
+  try{ const j=await api('GET','/shared/'+encodeURIComponent(VIEW_TOKEN)); const d=JSON.parse(j.json); loadDesign(d,{fit:true}); document.title=(j.name||'Shared design')+' · Galley Draft';
+    $('#vCopyFile').onclick=()=>saveToDevice(slug(design.name)+'.json');
+    $('#vCopyMine').onclick=async()=>{ try{ const id=newCloudId(), at=Date.now(), copy=Object.assign(JSON.parse(lastSnap),{name:design.name+' (copy)'}), js=JSON.stringify(copy); await api('PUT','/designs/'+id,{name:copy.name,updated:at,json:js});
+      const sfx=':'+String(NUSER).toLowerCase(); try{ localStorage.setItem('galley-draft-v1'+sfx,js); localStorage.setItem('galley-cloud-v1'+sfx,JSON.stringify({id,at})); localStorage.removeItem('galley-file-v1'+sfx); }catch(_){ }
+      toast('Copied to My designs. Opening your copy…'); setTimeout(()=>location.href='/',900); }catch(e){ toast(e.code==='signed_out'?'Sign in first, then try again.':'Couldn’t copy it: '+e.message); } };
+  }catch(e){ design.name='Shared design not found'; $('#designName').value=design.name; $('#viewBar').firstElementChild.innerHTML='<b>This link doesn’t work any more.</b> The owner may have turned off sharing or deleted the design.'; $('#vCopyFile').hidden=$('#vCopyMine').hidden=true; }
+}
 async function netlifyInit(){
+  if(VIEW_ONLY){ await viewInit(); return null; }
   const acct=$('#bAcct'); acct.hidden=false;
   if(!NUSER){ acct.textContent='Sign in'; acct.onclick=()=>location.href='/login.html'; return null; }
   acct.textContent=NUSER;
   acct.onclick=()=>{ $('#aName').textContent=acct.textContent; $('#aErr').hidden=true; $('#pwForm').reset(); acctDlg.hidden=false; $('#aCur').focus(); };
-  try{ const me=await api('GET','/me'); acct.textContent=me.username||NUSER; return netlifyCol(); }
+  try{ const me=await api('GET','/me'); acct.textContent=me.username||NUSER; $('#bShare').hidden=false; return netlifyCol(); }
   catch(e){
     if(e.code==='signed_out'){ try{ localStorage.removeItem('gd-user'); }catch(_){ } location.replace('/login.html?again=1'); return null; }
     toast('Couldn’t reach your account right now. Your work is kept in this browser.'); return null;
@@ -2586,6 +2648,7 @@ $('#snapT').addEventListener('change',e=>{ snapOn=e.target.checked; });
 document.addEventListener('keydown',e=>{
   keys.shift=e.shiftKey; keys.alt=e.altKey;
   const inField=/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName||'');
+  if(VIEW_ONLY){ if(e.key==='Escape'){ shareDlg.hidden=helpDlg.hidden=true; if(tool!=='select') setTool('select'); } else if((e.key==='f'||e.key==='F')&&!inField&&!e.ctrlKey&&!e.metaKey) toggleFull(); if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s') e.preventDefault(); return; }
   if(e.key==='Escape'){ if(!newDlg.hidden||!helpDlg.hidden||!designsDlg.hidden||!acctDlg.hidden){ newDlg.hidden=helpDlg.hidden=designsDlg.hidden=acctDlg.hidden=true; return; } if(inField){ document.activeElement.blur(); return; } }
   const mod=e.ctrlKey||e.metaKey;
   if(mod && e.key.toLowerCase()==='s'){ e.preventDefault(); saveDesign(); return; }
@@ -2619,11 +2682,11 @@ document.fonts?.ready?.then(()=>{ requestPlan(); });
 
 /* ---------- boot ---------- */
 readColors(); buildCatalog(); init3D(); setTool('select');
-let restored=null; try{ const raw=localStorage.getItem(DRAFT_KEY); if(raw) restored=JSON.parse(raw); }catch(e){}
+let restored=null; try{ const raw=VIEW_ONLY?null:localStorage.getItem(DRAFT_KEY); if(raw) restored=JSON.parse(raw); }catch(e){}
 let booted=false;
 let rmeta=null, fmeta=null; try{ rmeta=JSON.parse(localStorage.getItem(CLOUD_META)||'null'); fmeta=JSON.parse(localStorage.getItem(FILE_META)||'null'); }catch(e){}
 try{ if(restored){ loadDesign(restored,{fit:false,cloudId:rmeta&&rmeta.id||null,cloudAt:rmeta&&rmeta.at||0}); if(rmeta&&rmeta.id) cloud.synced=''; else if(fmeta&&fmeta.name) restoreFileLink(fmeta); booted=true; } }catch(e){}
-if(!booted) loadDesign(sampleDesign(),{fit:false});
+if(!booted) loadDesign(VIEW_ONLY?blankDesign('Loading shared design…',144,120,96):sampleDesign(),{fit:false});
 setMode(window.innerWidth>=1100?'split':'plan');
 requestAnimationFrame(()=>{ fitView(); fit3D(); if(booted) toast('Restored your last design from this browser.'); });
 })();
